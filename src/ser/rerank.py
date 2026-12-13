@@ -65,13 +65,12 @@ def get_reranker() -> LocalReranker:
 
 
 def rerank_points(
-    query:str,
+    query: str,
     points: list[models.ScoredPoint],
     top_k: int = 5,
-    ) -> list[models.ScoredPoint]:
-
-    if not points or len(points) <= 1:
-        return points[:top_k]
+) -> list[models.ScoredPoint]:
+    if not points:
+        return []
 
     reranker = get_reranker()
 

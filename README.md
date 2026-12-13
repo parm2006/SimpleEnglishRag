@@ -300,9 +300,9 @@ If you don't want to run the full ~245,000-chunk Wikipedia ingestion on your loc
 `ser` exposes an official Model Context Protocol (MCP) server so AI assistants (Google Antigravity, Cursor, Claude Desktop) can search, answer questions, and index Wikipedia articles natively.
 
 ### Available Tools
-- `search_wikipedia(query: str, k: int = 5)`: Semantic search returning similarity scores, article titles, URLs, and excerpt text.
-- `ask_wikipedia(query: str, k: int = 5)`: Full cited RAG generation with footnote badges (`[1]`, `[2]`) and confidence guardrail.
-- `index_article(title: str)`: Fetches a live Wikipedia article by title, chunks, embeds, and indexes it in Qdrant Cloud.
+- `search_wikipedia(query: str, limit: int = 3, hybrid: bool = False, rerank: bool = False, scope: str = "all")`: Semantic or hybrid search across local personal docs and/or cloud Simple English Wikipedia, returning similarity scores, titles, URLs, and excerpt text.
+- `ask_wikipedia(question: str, hybrid: bool = False, rerank: bool = False, scope: str = "all")`: Full cited RAG generation with footnote badges (`[1]`, `[2]`) and confidence guardrail.
+- `index_article(title: str, target: str = "local")`: Fetches a live Wikipedia article by title, chunks, embeds, and indexes it into your local collection (cloud writes are disabled by default unless `SER_MCP_ALLOW_CLOUD_WRITE=true`).
 
 ### Configuration
 

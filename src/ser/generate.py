@@ -4,8 +4,6 @@ from typing import Iterator
 import httpx
 from qdrant_client import models
 
-OLLAMA_HOST = os.getenv("OLLAMA_HOST", "http://localhost:11434")
-CONFIDENCE_THRESHOLD = float(os.getenv("CONFIDENCE_THRESHOLD", "0.40"))
 PREFERRED_MODELS = [
     "llama3.2:3b",
     "llama3.2",
@@ -16,10 +14,29 @@ PREFERRED_MODELS = [
 ]
 
 
+def get_ollama_host() -> str:
+    return os.getenv("OLLAMA_HOST", "http://localhost:11434").rstrip("/")
+
+
+def get_confidence_threshold() -> float:
+    return float(os.getenv("CONFIDENCE_THRESHOLD", "0.40"))
+
+
+def is_confident(chunks: list[models.ScoredPoint], threshold: float | None = None) -> bool:
+    """Returns True if top chunk exists and meets confidence threshold (handles score=0.0 safely)."""
+    if not chunks:
+        return False
+    score = chunks[0].score
+    if score is None:
+        return False
+    limit = get_confidence_threshold() if threshold is None else threshold
+    return float(score) >= limit
+
+
 def get_local_model() -> str | None:
     """Detects available models in the local Ollama instance."""
     try:
-        resp = httpx.get(f"{OLLAMA_HOST}/api/tags", timeout=2.0)
+        resp = httpx.get(f"{get_ollama_host()}/api/tags", timeout=2.0)
         if resp.status_code == 200:
             installed = [m["name"] for m in resp.json().get("models", [])]
             for pref in PREFERRED_MODELS:
@@ -33,12 +50,12 @@ def get_local_model() -> str | None:
     return None
 
 
-SYSTEM_INSTRUCTION = """You are a precise, factual assistant that answers questions using ONLY the provided Simple English Wikipedia excerpts.
+SYSTEM_INSTRUCTION = """You are a precise, factual assistant that answers questions using ONLY the provided reference excerpts.
 
 Rules:
 1. Answer the question using ONLY the facts explicitly stated in the context below. Do NOT assume, extrapolate, or bring in outside knowledge.
 2. For every factual statement you make, add footnote citations like [1], [2] pointing to the source snippet used.
-3. If the provided excerpts do not contain the answer, reply ONLY with: "I could not find sufficient information in the provided Wikipedia sources to answer this question."
+3. If the provided excerpts do not contain the answer, reply ONLY with: "I could not find sufficient information in the provided sources to answer this question."
 4. Keep your explanation clear, simple, and direct.
 """
 
@@ -53,11 +70,25 @@ def build_context_block(chunks: list[models.ScoredPoint]) -> tuple[str, list[dic
         breadcrumb = payload.get("breadcrumb", "")
         url = payload.get("url", "")
         text = payload.get("text", "").strip()
+        origin = payload.get("_source", "")
 
         source_label = breadcrumb if breadcrumb else title
-        sources.append({"index": idx, "title": source_label, "url": url, "score": c.score})
-        blocks.append(f"[{idx}] Source: {source_label} ({url})\n{text}")
+        sources.append(
+            {
+                "index": idx,
+                "title": source_label,
+                "url": url,
+                "score": c.score,
+                "source": origin,
+            }
+        )
+        prefix = f"[{origin.upper()}] " if origin else ""
+        blocks.append(f"[{idx}] {prefix}Source: {source_label} ({url})\n{text}")
     return "\n\n".join(blocks), sources
+
+
+class GenerationError(RuntimeError):
+    """Raised when local LLM generation fails cleanly."""
 
 
 def stream_answer(
@@ -66,14 +97,15 @@ def stream_answer(
     model: str | None = None,
 ) -> Iterator[str]:
     """Streams generated answer tokens using local Ollama with anti-hallucination guardrail."""
-    if not chunks or (chunks[0].score is not None and chunks[0].score < CONFIDENCE_THRESHOLD):
-        yield "I could not find sufficient information in the provided Wikipedia sources to answer this question."
+    if not is_confident(chunks):
+        yield "I could not find sufficient information in the provided sources to answer this question."
         return
 
     selected_model = model or os.getenv("OLLAMA_MODEL") or get_local_model()
     if not selected_model:
-        yield "Error: No local Ollama model found. Please run 'ollama run llama3.2:3b' or start Ollama."
-        return
+        raise GenerationError(
+            "No local Ollama model found. Start Ollama and run 'ollama run llama3.2:3b' (or set OLLAMA_MODEL)."
+        )
 
     context_text, _ = build_context_block(chunks)
     prompt = f"{SYSTEM_INSTRUCTION}\n\nContext Excerpts:\n{context_text}\n\nQuestion: {query}\n\nAnswer:"
@@ -83,14 +115,15 @@ def stream_answer(
         "prompt": prompt,
         "stream": True,
         "options": {
-            "temperature": 0.2,  # Low temperature for strict factual grounding
+            "temperature": 0.2,
         },
     }
 
+    host = get_ollama_host()
     try:
         with httpx.stream(
             "POST",
-            f"{OLLAMA_HOST}/api/generate",
+            f"{host}/api/generate",
             json=payload,
             timeout=30.0,
         ) as resp:
@@ -103,8 +136,17 @@ def stream_answer(
                         yield token
                     if data.get("done", False):
                         break
-    except Exception as e:
-        yield f"\n[Generation Error: {e}]"
+    except httpx.ConnectError:
+        raise GenerationError(
+            f"Could not connect to Ollama at {host}. Start Ollama or use `ser search` for retrieval without an LLM."
+        ) from None
+    except httpx.HTTPStatusError as exc:
+        raise GenerationError(
+            f"Ollama returned HTTP {exc.response.status_code} for model '{selected_model}'. "
+            f"Check that '{selected_model}' is installed (`ollama list`)."
+        ) from None
+    except Exception as exc:
+        raise GenerationError(f"Ollama generation failed: {exc}") from None
 
 
 def generate_answer(

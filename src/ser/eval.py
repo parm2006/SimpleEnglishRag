@@ -8,7 +8,7 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
-from ser.db import COLLECTION_NAME, client
+from ser.db import COLLECTION_NAME, get_client
 from ser.pipeline import ask
 
 
@@ -450,10 +450,18 @@ def evaluate_query(
     k: int = 5,
     hybrid: bool = False,
     rerank: bool = False,
+    collection_name: Optional[str] = None,
 ) -> QueryEvalResult:
     """Executes a single benchmark query and measures accuracy & latency."""
     t0 = time.perf_counter()
-    chunks = ask(qdrant_client, query=case.query, k=k, hybrid=hybrid, rerank=rerank)
+    chunks = ask(
+        qdrant_client,
+        query=case.query,
+        k=k,
+        hybrid=hybrid,
+        rerank=rerank,
+        collection_name=collection_name,
+    )
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
 
     retrieved_titles = [c.payload.get("title", "") for c in chunks]
@@ -465,9 +473,12 @@ def evaluate_query(
 
     for idx, title in enumerate(retrieved_titles):
         t_low = title.lower().strip()
+        if not t_low:
+            continue
         matched = any(
             acc == t_low or acc in t_low or t_low in acc
             for acc in acceptable_lower
+            if acc
         )
         if matched:
             rank = idx + 1
@@ -492,18 +503,28 @@ def evaluate_query(
 
 
 def run_benchmark(
-    qdrant_client: Any = client,
+    qdrant_client: Any = None,
     k: int = 5,
     cases: Optional[list[BenchmarkCase]] = None,
     hybrid: bool = False,
     rerank: bool = False,
+    collection_name: Optional[str] = None,
 ) -> tuple[BenchmarkScorecard, list[QueryEvalResult]]:
     """Runs the full evaluation benchmark across all test queries."""
+    if qdrant_client is None:
+        qdrant_client = get_client()
     benchmark_cases = cases or BENCHMARK_DATASET
     results: list[QueryEvalResult] = []
 
     for case in benchmark_cases:
-        res = evaluate_query(qdrant_client, case, k=k, hybrid=hybrid, rerank=rerank)
+        res = evaluate_query(
+            qdrant_client,
+            case,
+            k=k,
+            hybrid=hybrid,
+            rerank=rerank,
+            collection_name=collection_name,
+        )
         results.append(res)
 
     total = len(results)

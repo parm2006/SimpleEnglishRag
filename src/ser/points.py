@@ -1,10 +1,21 @@
 import uuid
-from itertools import batched
-from typing import Iterable, Iterator
+from itertools import islice
+from typing import Iterable, Iterator, TypeVar
 from qdrant_client import models
 from ser.chunk import Chunk, create_chunks
 from ser.embed import embed_chunks
 from ser.ingest import Document
+
+T = TypeVar("T")
+
+
+def _batched(iterable: Iterable[T], n: int) -> Iterator[tuple[T, ...]]:
+    """Python 3.10+ compatible batched iterator."""
+    if n < 1:
+        raise ValueError("n must be at least one")
+    it = iter(iterable)
+    while batch := tuple(islice(it, n)):
+        yield batch
 
 
 def iter_chunks(
@@ -51,8 +62,9 @@ def create_points(chunks: list[Chunk]) -> list[models.PointStruct]:
     return points
 
 
-def iter_point_batches( chunks: Iterable[Chunk], batch_size: int = 64 
-    ) -> Iterator[list[models.PointStruct]]:
+def iter_point_batches(
+    chunks: Iterable[Chunk], batch_size: int = 64
+) -> Iterator[list[models.PointStruct]]:
     """Micro-batches chunks from a stream, embedding and yielding PointStruct lists."""
-    for chunk_batch in batched(chunks, batch_size):
+    for chunk_batch in _batched(chunks, batch_size):
         yield create_points(list(chunk_batch))

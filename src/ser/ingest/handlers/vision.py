@@ -172,12 +172,14 @@ def ocr_scanned_pdf(path: Path) -> str:
     doc = pymupdf.open(str(path.resolve()))
     sections: list[str] = [f"# Scanned Document: {path.stem}\n"]
 
-    temp_img_path = Path.home() / ".cache" / "ser" / "temp_page.png"
-    temp_img_path.parent.mkdir(parents=True, exist_ok=True)
-
-    has_vision, status_or_model = check_ollama_vision()
+    import tempfile
+    ollama_host = os.getenv("OLLAMA_HOST", "http://localhost:11434")
+    has_vision, status_or_model = check_ollama_vision(ollama_host=ollama_host)
     if not has_vision:
         _notify_no_ollama(status_or_model)
+
+    with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tmp:
+        temp_img_path = Path(tmp.name)
 
     try:
         for idx, page in enumerate(doc, 1):
@@ -187,6 +189,7 @@ def ocr_scanned_pdf(path: Path) -> str:
                 page_text = _ollama_vision(
                     temp_img_path,
                     prompt="Transcribe all text from this scanned document page accurately verbatim.",
+                    ollama_host=ollama_host,
                     model_override=status_or_model,
                 ).strip()
             elif has_windows_ocr():
@@ -212,14 +215,15 @@ def extract_image_file(path: Path) -> Document:
 
     backend = os.getenv("VISION_BACKEND", "auto").lower()
 
+    ollama_host = os.getenv("OLLAMA_HOST", "http://localhost:11434")
     if backend == "windows_ocr" and has_windows_ocr():
         text_content = _windows_ocr(resolved)
     elif backend == "ollama":
-        text_content = _ollama_vision(resolved)
+        text_content = _ollama_vision(resolved, ollama_host=ollama_host)
     else:  # "auto": check if Ollama vision model is installed first, fallback to Windows OCR
-        has_vision, status_or_model = check_ollama_vision()
+        has_vision, status_or_model = check_ollama_vision(ollama_host=ollama_host)
         if has_vision:
-            text_content = _ollama_vision(resolved, model_override=status_or_model)
+            text_content = _ollama_vision(resolved, ollama_host=ollama_host, model_override=status_or_model)
         else:
             _notify_no_ollama(status_or_model)
             if has_windows_ocr():

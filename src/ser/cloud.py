@@ -9,7 +9,7 @@ import httpx
 
 
 def ensure_cloud_ready(notify: Callable[[str], None] = print) -> None:
-    if os.getenv("QDRANT_STORAGE", "cloud").lower() != "cloud":
+    if os.getenv("QDRANT_STORAGE", "local").lower() not in ("cloud", "both"):
         return
     key = os.getenv("QDRANT_CLOUD_MANAGEMENT_KEY", "").strip()
     if not key or key.startswith("your-"):

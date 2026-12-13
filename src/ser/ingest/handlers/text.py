@@ -26,6 +26,16 @@ def extract_text_file(path: Path) -> Document:
 
     title = resolved.stem.replace("_", " ").replace("-", " ").title()
 
+    stripped = content.strip()
+    if len(stripped) < 10:
+        return Document(
+            page_id=page_id,
+            title=resolved.name,
+            url=url,
+            text="",
+            source_type="markdown" if ext in (".md", ".markdown", ".mdx") else "code" if ext in CODE_EXTS else "text",
+        )
+
     if ext in (".md", ".markdown", ".mdx"):
         source_type = "markdown"
         title_match = _MD_TITLE_RE.search(content)

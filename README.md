@@ -80,6 +80,12 @@ Verify the installation:
 ser stats
 ```
 
+### PDF parsing
+
+PDF ingestion uses local OCRia-nano-1 through LiteParse for digital, scanned, and mixed documents. The model files download automatically on the first PDF extraction and are reused afterward. PDF parsing does not require Ollama.
+
+Image ingestion still uses the existing vision/Windows OCR handler. Audio transcription and the direct text, code, CSV, and TSV readers are unchanged.
+
 ### 2. Configuration (`.env`)
 
 Create a `.env` file in the project root:

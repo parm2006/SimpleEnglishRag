@@ -166,46 +166,6 @@ def _ollama_vision(
     return ""
 
 
-def ocr_scanned_pdf(path: Path) -> str:
-    """Extracts page images from a scanned PDF and OCRs each page via Ollama vision or Windows OCR."""
-    import pymupdf
-    doc = pymupdf.open(str(path.resolve()))
-    sections: list[str] = [f"# Scanned Document: {path.stem}\n"]
-
-    import tempfile
-    ollama_host = os.getenv("OLLAMA_HOST", "http://localhost:11434")
-    has_vision, status_or_model = check_ollama_vision(ollama_host=ollama_host)
-    if not has_vision:
-        _notify_no_ollama(status_or_model)
-
-    with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tmp:
-        temp_img_path = Path(tmp.name)
-
-    try:
-        for idx, page in enumerate(doc, 1):
-            pix = page.get_pixmap(dpi=150)
-            pix.save(str(temp_img_path))
-            if has_vision:
-                page_text = _ollama_vision(
-                    temp_img_path,
-                    prompt="Transcribe all text from this scanned document page accurately verbatim.",
-                    ollama_host=ollama_host,
-                    model_override=status_or_model,
-                ).strip()
-            elif has_windows_ocr():
-                page_text = _windows_ocr(temp_img_path).strip()
-            else:
-                page_text = ""
-            if page_text:
-                sections.append(f"## Page {idx}\n\n{page_text}\n")
-    finally:
-        doc.close()
-        if temp_img_path.exists():
-            temp_img_path.unlink()
-
-    return "\n".join(sections)
-
-
 def extract_image_file(path: Path) -> Document:
     """Extracts text or scene understanding from image files (.png, .jpg, etc.)."""
     resolved = path.resolve()

@@ -29,7 +29,13 @@ from ser.db import (
 from ser.download import download_dump
 from ser.dump import iter_dump_articles
 from ser.eval import BENCHMARK_DATASET, render_console_report, run_benchmark, save_markdown_report
-from ser.generate import GenerationError, get_local_model, is_confident, stream_answer
+from ser.generate import (
+    GenerationError,
+    get_confidence_threshold,
+    get_local_model,
+    is_confident,
+    stream_answer,
+)
 from ser.ingest import fetch_wiki_article, resolve_target
 from ser.pipeline import federated_ask, filter_unchanged_docs, index_documents
 from ser.transfer import transfer_database
@@ -321,19 +327,18 @@ def cmd_ingest_wiki(title: str, target_cloud: bool = False) -> bool:
     return True
 
 
-def _extract_search_flags(args: list[str], *, reject_unknown: bool = False) -> tuple[list[str], bool, bool, str]:
-    """Detects --hybrid (-H), --rerank (-r), --local-only, and --cloud-only flags."""
-    hybrid = False
-    rerank = False
+def _extract_search_flags(args: list[str], *, reject_unknown: bool = False) -> tuple[list[str], bool, str]:
+    """Detects --hybrid (-H), --dense (-d), --local-only, and --cloud-only flags."""
+    hybrid = True
     local_only = False
     cloud_only = False
     clean: list[str] = []
     for a in args:
         low = a.lower()
-        if low in ("--rerank", "-r", "--re-rank"):
-            rerank = True
-        elif a == "-H" or low in ("--hybrid", "--hyb"):
+        if a == "-H" or low in ("--hybrid", "--hyb"):
             hybrid = True
+        elif low in ("--dense", "-d"):
+            hybrid = False
         elif low in ("--local-only", "--local"):
             local_only = True
         elif low in ("--cloud-only", "--cloud"):
@@ -343,7 +348,7 @@ def _extract_search_flags(args: list[str], *, reject_unknown: bool = False) -> t
         else:
             clean.append(a)
     scope = _scope_from_flags(local_only=local_only, cloud_only=cloud_only)
-    return clean, hybrid, rerank, scope
+    return clean, hybrid, scope
 
 
 def _print_db_error(exc: Exception) -> None:
@@ -393,30 +398,23 @@ def _print_db_error(exc: Exception) -> None:
 def cmd_search(
     query: str,
     k: int = 3,
-    hybrid: bool = False,
-    rerank: bool = False,
+    hybrid: bool = True,
     scope: str = "all",
 ) -> bool:
     if not query.strip():
         console.print("[red]Search query cannot be empty.[/red]")
         return False
 
-    if hybrid and rerank:
-        status_msg = "[cyan]Running hybrid retrieval & cross-encoder re-ranking..."
-        tag = " [dim](Hybrid + Re-ranked)[/dim]"
-    elif hybrid:
+    if hybrid:
         status_msg = "[cyan]Running hybrid search (Dense + BM25 via RRF)..."
         tag = " [dim](Hybrid: Dense + BM25)[/dim]"
-    elif rerank:
-        status_msg = "[cyan]Retrieving and re-ranking matches..."
-        tag = " [dim](Re-ranked)[/dim]"
     else:
-        status_msg = "[cyan]Retrieving semantic matches..."
-        tag = ""
+        status_msg = "[cyan]Retrieving dense semantic matches..."
+        tag = " [dim](Dense)[/dim]"
 
     try:
         with console.status(status_msg, spinner="dots"):
-            results, warnings = federated_ask(query, k=k, hybrid=hybrid, rerank=rerank, scope=scope)
+            results, warnings = federated_ask(query, k=k, hybrid=hybrid, scope=scope)
     except Exception as exc:
         _print_db_error(exc)
         return False
@@ -428,6 +426,7 @@ def cmd_search(
         console.print("[yellow]No matching passages found.[/yellow]")
         return True
 
+    conf_limit = get_confidence_threshold()
     console.print(f"\n[bold]Top {len(results)} Chunks for:[/bold] [italic]\"{escape(query)}\"[/italic]{tag}\n")
     for idx, r in enumerate(results, 1):
         payload = r.payload or {}
@@ -438,9 +437,9 @@ def cmd_search(
         origin = payload.get("_source", "")
         origin_badge = "[Local] " if origin == "local" else "[Cloud Wiki] " if origin == "cloud" else ""
         display_title = breadcrumb if breadcrumb else title
-        score_label = "Re-rank Score" if rerank else "Hybrid Score" if hybrid else "Score"
+        score_label = "Hybrid Score" if hybrid else "Score"
         score = float(r.score or 0.0)
-        score_color = "green" if score >= 0.70 else "yellow" if score >= 0.50 else "red"
+        score_color = "green" if score >= 0.75 else "yellow" if score >= conf_limit else "red"
         header = f"[{idx}] {escape(origin_badge)}{escape(display_title)} — {score_label}: [{score_color}]{score:.4f}[/{score_color}]"
         console.print(Panel(f"[dim]{escape(url)}[/dim]\n\n{escape(text)}", title=header, border_style="dim"))
     return True
@@ -449,26 +448,22 @@ def cmd_search(
 def cmd_ask(
     query: str,
     k: int = 3,
-    hybrid: bool = False,
-    rerank: bool = False,
+    hybrid: bool = True,
     scope: str = "all",
 ) -> bool:
     if not query.strip():
         console.print("[red]Question cannot be empty.[/red]")
         return False
 
-    if hybrid and rerank:
-        status_msg = "[cyan]Retrieving knowledge (Hybrid + Re-rank)..."
-    elif hybrid:
-        status_msg = "[cyan]Retrieving knowledge (Hybrid: Dense + BM25)..."
-    elif rerank:
-        status_msg = "[cyan]Retrieving and re-ranking knowledge..."
-    else:
-        status_msg = "[cyan]Retrieving knowledge..."
+    status_msg = (
+        "[cyan]Retrieving knowledge (Hybrid: Dense + BM25)..."
+        if hybrid
+        else "[cyan]Retrieving knowledge (Dense)..."
+    )
 
     try:
         with console.status(status_msg, spinner="dots"):
-            chunks, warnings = federated_ask(query, k=k, hybrid=hybrid, rerank=rerank, scope=scope)
+            chunks, warnings = federated_ask(query, k=k, hybrid=hybrid, scope=scope)
     except Exception as exc:
         _print_db_error(exc)
         return False
@@ -509,7 +504,7 @@ def cmd_ask(
     cite_table.add_column("Ref", style="bold cyan", width=6)
     cite_table.add_column("Source", style="cyan", width=12)
     cite_table.add_column("Article", style="bold")
-    score_col_name = "Re-rank Score" if rerank else "Hybrid Score" if hybrid else "Similarity Score"
+    score_col_name = "Hybrid Score" if hybrid else "Similarity Score"
     cite_table.add_column(score_col_name, justify="right")
     cite_table.add_column("URL", style="dim underline")
 
@@ -579,15 +574,8 @@ def cmd_ingest_dump(limit_str: str = "all", reset: bool = False, batch_size: int
     return True
 
 
-def cmd_eval(k: int = 5, hybrid: bool = False, rerank: bool = False, save_report: bool = True, scope: str = "all") -> bool:
-    if hybrid and rerank:
-        tag = " [dim](Hybrid + Re-ranker)[/dim]"
-    elif hybrid:
-        tag = " [dim](Hybrid: Dense + BM25)[/dim]"
-    elif rerank:
-        tag = " [dim](with Re-ranker)[/dim]"
-    else:
-        tag = ""
+def cmd_eval(k: int = 5, hybrid: bool = True, save_report: bool = True, scope: str = "all") -> bool:
+    tag = " [dim](Hybrid: Dense + BM25)[/dim]" if hybrid else " [dim](Dense)[/dim]"
 
     backend = "local" if scope == "local" else "cloud" if scope == "cloud" else ("cloud" if get_storage_mode() == "both" else get_storage_mode())
     col = get_collection_name(backend)
@@ -596,7 +584,7 @@ def cmd_eval(k: int = 5, hybrid: bool = False, rerank: bool = False, save_report
         if backend == "local":
             init_collection(eval_client, collection_name=col)
         console.print(f"[bold cyan]Running SER Retrieval Benchmark across {len(BENCHMARK_DATASET)} canonical queries (k={k}){tag}...[/bold cyan]\n")
-        scorecard, results = run_benchmark(eval_client, k=k, hybrid=hybrid, rerank=rerank, collection_name=col)
+        scorecard, results = run_benchmark(eval_client, k=k, hybrid=hybrid, collection_name=col)
     except Exception as exc:
         _print_db_error(exc)
         return False
@@ -612,13 +600,13 @@ def show_help() -> None:
     help_table = Table(title="Available Commands", border_style="cyan", show_lines=True)
     help_table.add_column("Command", style="bold yellow")
     help_table.add_column("Description")
-    help_table.add_row(r"<question> [--hybrid|-H] [--rerank|-r] [--local-only|--cloud-only]", "Ask any question (runs full RAG with local Ollama)")
+    help_table.add_row(r"<question> [--hybrid|-H|--dense] [--local-only|--cloud-only]", "Ask any question (runs full RAG with local Ollama)")
     help_table.add_row(r"add <target> [--cloud]", "Ingest file, folder, PDF, URL, or Wikipedia title (local by default)")
     help_table.add_row(r"list [--cloud]", "List documents indexed in your local (or cloud) collection")
     help_table.add_row(r"remove <target> [--cloud]", "Delete a document and its chunks from local (or cloud) collection")
-    help_table.add_row(r"search <query> [--hybrid|-H] [--rerank|-r] [--local-only|--cloud-only]", "Semantic/hybrid search across local and/or cloud wiki")
-    help_table.add_row(r"ask <question> [--hybrid|-H] [--rerank|-r] [--local-only|--cloud-only]", "Full cited RAG answer")
-    help_table.add_row(r"eval [k] [--hybrid|-H] [--rerank|-r]", "Run automated retrieval benchmark")
+    help_table.add_row(r"search <query> [--hybrid|-H|--dense] [--local-only|--cloud-only]", "Hybrid (default) or dense search across local and/or cloud wiki")
+    help_table.add_row(r"ask <question> [--hybrid|-H|--dense] [--local-only|--cloud-only]", "Full cited RAG answer")
+    help_table.add_row(r"eval [k] [--hybrid|-H|--dense]", "Run automated retrieval benchmark")
     help_table.add_row(r"ingest-wiki <title> [--cloud]", "Crawl and index a Wikipedia article live")
     help_table.add_row(r"download-dump", "Download Simple Wikipedia compressed dump (339 MB)")
     help_table.add_row(r"ingest-dump [N] [--reset]", "Stream-ingest N articles from dump")
@@ -657,7 +645,7 @@ def main() -> None:
 
         if first_arg in ("stats", "--stats"):
             try:
-                clean, _, _, scope = _extract_search_flags(rest, reject_unknown=True)
+                clean, _, scope = _extract_search_flags(rest, reject_unknown=True)
             except ValueError as exc:
                 console.print(f"[red]{escape(str(exc))}[/red]")
                 sys.exit(1)
@@ -671,7 +659,7 @@ def main() -> None:
 
         if first_arg in ("list", "--list", "ls"):
             try:
-                clean, _, _, scope = _extract_search_flags(rest, reject_unknown=True)
+                clean, _, scope = _extract_search_flags(rest, reject_unknown=True)
             except ValueError as exc:
                 console.print(f"[red]{escape(str(exc))}[/red]")
                 sys.exit(1)
@@ -730,7 +718,7 @@ def main() -> None:
 
         if first_arg in ("eval", "benchmark", "--eval"):
             try:
-                clean_args, hybrid, rerank, scope = _extract_search_flags(rest, reject_unknown=True)
+                clean_args, hybrid, scope = _extract_search_flags(rest, reject_unknown=True)
             except ValueError as exc:
                 console.print(f"[red]{escape(str(exc))}[/red]")
                 sys.exit(1)
@@ -741,7 +729,7 @@ def main() -> None:
                 else:
                     console.print(f"[red]Invalid eval argument: {escape(a)}[/red]")
                     sys.exit(1)
-            ok = cmd_eval(k=k, hybrid=hybrid, rerank=rerank, scope=scope)
+            ok = cmd_eval(k=k, hybrid=hybrid, scope=scope)
             if not ok:
                 sys.exit(1)
             return
@@ -795,16 +783,16 @@ def main() -> None:
                 show_help()
                 return
             try:
-                clean_args, hybrid, rerank, scope = _extract_search_flags(rest, reject_unknown=True)
+                clean_args, hybrid, scope = _extract_search_flags(rest, reject_unknown=True)
             except ValueError as exc:
                 console.print(f"[red]{escape(str(exc))}[/red]")
                 sys.exit(1)
             query_str = " ".join(clean_args).strip()
             if not query_str:
-                console.print("[red]Usage: ser search <query> [--hybrid|-H] [--rerank|-r] [--local-only|--cloud-only][/red]")
+                console.print("[red]Usage: ser search <query> [--hybrid|-H|--dense] [--local-only|--cloud-only][/red]")
                 sys.exit(1)
             _init_primary_or_exit(local_only=(scope == "local"), cloud_only=(scope == "cloud"))
-            ok = cmd_search(query_str, hybrid=hybrid, rerank=rerank, scope=scope)
+            ok = cmd_search(query_str, hybrid=hybrid, scope=scope)
             if not ok:
                 sys.exit(1)
             return
@@ -814,26 +802,26 @@ def main() -> None:
                 show_help()
                 return
             try:
-                clean_args, hybrid, rerank, scope = _extract_search_flags(rest, reject_unknown=True)
+                clean_args, hybrid, scope = _extract_search_flags(rest, reject_unknown=True)
             except ValueError as exc:
                 console.print(f"[red]{escape(str(exc))}[/red]")
                 sys.exit(1)
             query_str = " ".join(clean_args).strip()
             if not query_str:
-                console.print("[red]Usage: ser ask <question> [--hybrid|-H] [--rerank|-r] [--local-only|--cloud-only][/red]")
+                console.print("[red]Usage: ser ask <question> [--hybrid|-H|--dense] [--local-only|--cloud-only][/red]")
                 sys.exit(1)
             _init_primary_or_exit(local_only=(scope == "local"), cloud_only=(scope == "cloud"))
-            ok = cmd_ask(query_str, hybrid=hybrid, rerank=rerank, scope=scope)
+            ok = cmd_ask(query_str, hybrid=hybrid, scope=scope)
             if not ok:
                 sys.exit(1)
             return
 
-        # Direct query: ser "What is physics?" [--hybrid] [--rerank] [--local-only]
+        # Direct query: ser "What is physics?" [--hybrid|--dense] [--local-only]
         if "-h" in sys.argv[1:] or "--help" in sys.argv[1:]:
             show_help()
             return
         try:
-            clean_args, hybrid, rerank, scope = _extract_search_flags(sys.argv[1:], reject_unknown=True)
+            clean_args, hybrid, scope = _extract_search_flags(sys.argv[1:], reject_unknown=True)
         except ValueError as exc:
             console.print(f"[red]{escape(str(exc))}[/red]\n[dim]Run 'ser --help' for valid commands and flags.[/dim]")
             sys.exit(1)
@@ -842,7 +830,7 @@ def main() -> None:
             console.print("[red]Query cannot be empty. Run 'ser --help' for usage.[/red]")
             sys.exit(1)
         _init_primary_or_exit(local_only=(scope == "local"), cloud_only=(scope == "cloud"))
-        ok = cmd_ask(query_str, hybrid=hybrid, rerank=rerank, scope=scope)
+        ok = cmd_ask(query_str, hybrid=hybrid, scope=scope)
         if not ok:
             sys.exit(1)
         return
@@ -887,9 +875,9 @@ def main() -> None:
                 )
             elif low.startswith("/eval") or low.startswith("/benchmark"):
                 parts = user_input.split()
-                clean_parts, hybrid, rerank, scope = _extract_search_flags(parts[1:], reject_unknown=True)
+                clean_parts, hybrid, scope = _extract_search_flags(parts[1:], reject_unknown=True)
                 k = int(clean_parts[0]) if clean_parts and clean_parts[0].isdigit() else 5
-                cmd_eval(k=k, hybrid=hybrid, rerank=rerank, scope=scope)
+                cmd_eval(k=k, hybrid=hybrid, scope=scope)
             elif low == "/download-dump":
                 cmd_download_dump()
             elif low.startswith("/add") or low.startswith("add "):
@@ -913,20 +901,20 @@ def main() -> None:
             elif low.startswith("/search"):
                 parts = user_input.split(maxsplit=1)
                 if len(parts) > 1:
-                    clean_parts, hybrid, rerank, scope = _extract_search_flags(parts[1].split(), reject_unknown=True)
-                    cmd_search(" ".join(clean_parts), hybrid=hybrid, rerank=rerank, scope=scope)
+                    clean_parts, hybrid, scope = _extract_search_flags(parts[1].split(), reject_unknown=True)
+                    cmd_search(" ".join(clean_parts), hybrid=hybrid, scope=scope)
                 else:
-                    console.print("[red]Usage: /search <query> [--hybrid|-H] [--rerank|-r][/red]")
+                    console.print("[red]Usage: /search <query> [--hybrid|-H|--dense][/red]")
             elif low.startswith("/ask"):
                 parts = user_input.split(maxsplit=1)
                 if len(parts) > 1:
-                    clean_parts, hybrid, rerank, scope = _extract_search_flags(parts[1].split(), reject_unknown=True)
-                    cmd_ask(" ".join(clean_parts), hybrid=hybrid, rerank=rerank, scope=scope)
+                    clean_parts, hybrid, scope = _extract_search_flags(parts[1].split(), reject_unknown=True)
+                    cmd_ask(" ".join(clean_parts), hybrid=hybrid, scope=scope)
                 else:
-                    console.print("[red]Usage: /ask <question> [--hybrid|-H] [--rerank|-r][/red]")
+                    console.print("[red]Usage: /ask <question> [--hybrid|-H|--dense][/red]")
             else:
-                clean_parts, hybrid, rerank, scope = _extract_search_flags(user_input.split(), reject_unknown=True)
-                cmd_ask(" ".join(clean_parts), hybrid=hybrid, rerank=rerank, scope=scope)
+                clean_parts, hybrid, scope = _extract_search_flags(user_input.split(), reject_unknown=True)
+                cmd_ask(" ".join(clean_parts), hybrid=hybrid, scope=scope)
 
         except (KeyboardInterrupt, EOFError):
             console.print("\n[cyan]Goodbye![/cyan]")

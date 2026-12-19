@@ -18,26 +18,24 @@ This document provides explicit instructions for AI Agents, autonomous coding as
 
 When performing research or answering questions within agent workflows, you can execute `ser` commands directly:
 
-### A. Semantic Search Only (Fastest, No LLM Required)
+### A. Hybrid / Dense Search Only (Fastest, No LLM Required)
 ```bash
 ser search "<query>"
-# Or with hybrid dense + BM25 fusion
-ser search "<query>" --hybrid
-# Or with cross-encoder re-ranking
-ser search "<query>" --rerank
+# Or explicitly dense-only vector search
+ser search "<query>" --dense
 ```
-- **Returns**: Top passages with title, similarity score (Cosine / RRF / Re-rank), URL, and chunk text.
-- **Latency**: < 100 ms for vector search; ~114 ms for hybrid search; ~2s for cross-encoder.
+- **Returns**: Top passages with title, similarity score (Hybrid calibrated or Cosine), URL, and chunk text.
+- **Latency**: ~91 ms for dense vector search; ~114 ms for default hybrid search (`Dense + BM25 + RRF`, Qdrant Cloud `476k` chunks).
 - **Recommended for**: Gathering background facts, verifying claims, finding source citations.
 
 ### B. Full RAG Question Answering (Requires Local Ollama)
 ```bash
 ser "<question>"
 # or
-ser ask "<question>" [--hybrid] [--rerank]
+ser ask "<question>" [--dense]
 ```
 - **Returns**: Formatted answer with `[1]`, `[2]` footnote markers and a citations table.
-- **Guardrail**: Automatically returns `"I could not find sufficient information..."` if top similarity score is below `0.40`.
+- **Guardrail**: Automatically returns `"I could not find sufficient information..."` if max raw cosine similarity score (`_dense_score` in hybrid mode) is below `CONFIDENCE_THRESHOLD` (default `0.65`, calibrated for BGE's anisotropic floor on local subsets; tune higher for full-corpus distractors).
 
 ### C. Check Cluster Health & Point Count
 ```bash
@@ -45,11 +43,16 @@ ser stats
 ```
 - **Returns**: Storage mode (`CLOUD`), Points count, status (`green`), vector dimension, and quantization.
 
-### D. Index New Articles Live
+### D. Index Local Files, PDFs, Folders, URLs, or Live Wikipedia Articles
 ```bash
+# Universal local-first ingestion (writes to local personal store by default; add --cloud to write to Cloud)
+ser add <file | folder | PDF | URL | "Article Title">
+
+# Fetch and index a Wikipedia article directly
 ser ingest-wiki "<Article Title>"
 ```
-- Fetches article prose from Wikipedia Action API, splits into ~1,200 character chunks, generates vectors, and upserts to Qdrant Cloud.
+- **Local PDF parsing:** Digital, scanned, and mixed PDFs are parsed locally with **LiteParse + OCRia-nano-1** (auto-downloaded on first run, reused afterward; no Ollama required).
+- Wikipedia articles are fetched from the Action API (`simple.wikipedia.org`, with `en.wikipedia.org` fallback), split into ~1,200 character hierarchy-aware chunks, embedded locally, and upserted idempotently.
 
 ### E. Transfer Database Between Cloud & Local
 ```bash
@@ -76,9 +79,9 @@ from ser.db import client
 from ser.pipeline import ask
 from ser.generate import generate_answer
 
-# Step 1: Retrieve top-k scored chunks (optional hybrid and rerank)
+# Step 1: Retrieve top-k scored chunks (default: hybrid dense + BM25 via RRF)
 query = "What is gravity?"
-chunks = ask(client, query=query, k=3, hybrid=True, rerank=False)
+chunks = ask(client, query=query, k=3, hybrid=True)
 
 for point in chunks:
     title = point.payload.get("title")
@@ -119,13 +122,13 @@ Agents modifying or launching services should be aware of these configuration ke
 | `QDRANT_COLLECTION`| `simple_wiki` | Collection name in Qdrant |
 | `OLLAMA_HOST` | `http://localhost:11434` | Local Ollama endpoint |
 | `OLLAMA_MODEL` | Auto-detected | Preferred generation model (`llama3.2:3b`, `qwen2.5:3b`) |
-| `CONFIDENCE_THRESHOLD` | `0.40` | Minimum similarity score required for generation |
+| `CONFIDENCE_THRESHOLD` | `0.65` | Minimum raw cosine similarity score required for generation |
 
 ---
 
 ## 5. Coding Standards & Maintenance
 
-- **Never re-add local vector storage**: All vectors must live in Qdrant Cloud per user mandate. Do not create local SQLite or vector directories.
+- **Dual Local + Cloud Storage**: Supports `QDRANT_STORAGE=both` (personal documents stored locally under `QDRANT_LOCAL_COLLECTION`, shared Simple English Wikipedia searched read-only on Qdrant Cloud under `QDRANT_COLLECTION`). Do not commit local vector directories (`data/` is gitignored).
 - **Windows UTF-8**: Ensure console stdout encodes in `utf-8` to prevent `cp1252` encoding errors on non-ASCII characters.
 - **Resilient Upserting**: Any code calling `client.upsert` must use the retry wrapper in `src/ser/db.py` to prevent batch job failures from network blips.
 - **Deterministic Deduplication**: Always use `uuid.uuid5(uuid.NAMESPACE_DNS, chunk.chunk_id)` for point IDs so re-ingesting content updates in-place idempotently.
@@ -142,6 +145,6 @@ When evaluating cluster health or search scores:
 - **`red`**: Degraded/Down. One or more shards are unavailable. Queries may fail or return partial results.
 
 ### B. Similarity Score Thresholds (`ser search`)
-- 🟢 **Green (`>= 0.70`)**: High semantic confidence. Strong factual relevance.
-- 🟡 **Yellow (`0.50` to `0.69`)**: Moderate relevance. Adjacent or topical background context.
-- 🔴 **Red (`< 0.50`)**: Low confidence. If top score is `< 0.40`, generation is aborted by anti-hallucination guardrail.
+- 🟢 **Green (`>= 0.75`)**: High semantic confidence. Strong factual relevance.
+- 🟡 **Yellow (`0.65` to `0.74`)**: Moderate relevance (meets default guardrail).
+- 🔴 **Red (`< 0.65`)**: Low confidence. Generation is aborted by the anti-hallucination guardrail (gated on raw `_dense_score` in hybrid mode).

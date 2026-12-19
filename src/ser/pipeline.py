@@ -19,7 +19,6 @@ from ser.embed import embed_query
 from ser.hybrid import hybrid_search
 from ser.ingest import Document
 from ser.points import iter_chunks, iter_point_batches
-from ser.rerank import rerank_points
 
 
 def filter_unchanged_docs(
@@ -124,11 +123,10 @@ def ask(
     client: QdrantClient,
     query: str,
     k: int = 5,
-    hybrid: bool = False,
-    rerank: bool = False,
+    hybrid: bool = True,
     collection_name: Optional[str] = None,
 ) -> list[models.ScoredPoint]:
-    """Retrieves top-k chunks from Qdrant with optional hybrid search and 2nd-stage cross-encoder re-ranking."""
+    """Retrieves top-k chunks from Qdrant (default: hybrid dense + BM25 via RRF)."""
     col = collection_name or get_collection_name()
     query_vector = embed_query(query)
     if hybrid:
@@ -146,9 +144,6 @@ def ask(
             k=max(k, 15),
             collection_name=col,
         )
-
-    if rerank:
-        return rerank_points(query, candidates, top_k=k)
     return candidates[:k]
 
 
@@ -235,11 +230,10 @@ def resolve_search_sources(scope: str = "all") -> list[tuple[str, QdrantClient, 
 def federated_ask(
     query: str,
     k: int = 5,
-    hybrid: bool = False,
-    rerank: bool = False,
+    hybrid: bool = True,
     scope: str = "all",
 ) -> tuple[list[models.ScoredPoint], list[str]]:
-    """Queries configured local and/or cloud sources in parallel, merges, and optionally reranks.
+    """Queries configured local and/or cloud sources in parallel and merges results.
 
     Returns (results, non_fatal_warnings). If one source fails (e.g., cloud 403/offline)
     while another succeeds, returns results from the healthy source plus a clean warning.
@@ -295,9 +289,6 @@ def federated_ask(
             warnings.append(
                 f"{name.capitalize()} source unavailable ({type(exc).__name__}); showing results from remaining sources."
             )
-
-    if rerank and merged:
-        return rerank_points(query, merged, top_k=k), warnings
 
     merged.sort(key=lambda pt: float(pt.score or 0.0), reverse=True)
     return merged[:k], warnings

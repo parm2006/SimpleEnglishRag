@@ -36,11 +36,17 @@ def clean_wikitext(text: str) -> str:
     text = re.sub(r"\[https?://[^\s\]]+\s*([^\]]*)\]", r"\1", text)
     text = re.sub(r"https?://[^\s\]]+", "", text)
 
-    # 7. Convert headings == Heading == -> \n\nHeading\n
-    text = re.sub(r"={2,6}\s*(.*?)\s*={2,6}", r"\n\1\n", text)
-
-    # 8. Strip bold and italics: '''bold''' -> bold, ''italic'' -> italic
+    # 7. Strip bold and italics: '''bold''' -> bold, ''italic'' -> italic
     text = re.sub(r"'{2,5}", "", text)
+
+    # 8. Drop empty headings and preserve MediaWiki headings as standalone lines for chunk.py breadcrumbs
+    text = re.sub(r"^[ \t]*={2,6}[ \t]*={2,6}[ \t]*$", "", text, flags=re.MULTILINE)
+    text = re.sub(
+        r"^[ \t]*(={2,6})[ \t]*([^\s=][^\n]*?)[ \t]*={2,6}[ \t]*$",
+        r"\n\1 \2 \1\n",
+        text,
+        flags=re.MULTILINE,
+    )
 
     # 9. Unescape HTML entities & clean excessive blank lines
     text = html.unescape(text)

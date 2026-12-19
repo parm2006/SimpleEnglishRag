@@ -14,23 +14,38 @@ PREFERRED_MODELS = [
 ]
 
 
+# Calibrated against BAAI/bge-small-en-v1.5 anisotropic floor (OOD reaches ~0.59-0.63 on local subsets; tune higher for full corpora).
+DEFAULT_CONFIDENCE_THRESHOLD = 0.65
+
+
 def get_ollama_host() -> str:
     return os.getenv("OLLAMA_HOST", "http://localhost:11434").rstrip("/")
 
 
 def get_confidence_threshold() -> float:
-    return float(os.getenv("CONFIDENCE_THRESHOLD", "0.40"))
+    return float(os.getenv("CONFIDENCE_THRESHOLD", str(DEFAULT_CONFIDENCE_THRESHOLD)))
+
+
+def _chunk_confidence_score(chunk: models.ScoredPoint) -> float | None:
+    payload = getattr(chunk, "payload", None) or {}
+    if "_dense_score" in payload:
+        return payload["_dense_score"]
+    return chunk.score
 
 
 def is_confident(chunks: list[models.ScoredPoint], threshold: float | None = None) -> bool:
-    """Returns True if top chunk exists and meets confidence threshold (handles score=0.0 safely)."""
+    """Returns True if any returned chunk meets the cosine confidence threshold.
+
+    Uses raw `_dense_score` when present (hybrid mode) so BM25 lexical boosts cannot
+    push unrelated out-of-domain queries past the anti-hallucination gate.
+    """
     if not chunks:
         return False
-    score = chunks[0].score
-    if score is None:
+    scores = [float(s) for c in chunks if (s := _chunk_confidence_score(c)) is not None]
+    if not scores:
         return False
     limit = get_confidence_threshold() if threshold is None else threshold
-    return float(score) >= limit
+    return max(scores) >= limit
 
 
 def get_local_model() -> str | None:

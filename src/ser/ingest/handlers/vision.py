@@ -138,16 +138,17 @@ def _ollama_vision(
     path: Path,
     prompt: str = "Describe this image in detail. Transcribe all text, numbers, labels, and summarize any diagrams or charts accurately.",
     model_override: str | None = None,
+    ollama_host: str | None = None,
 ) -> str:
     """Uses local Ollama vision model (e.g. moondream, llama3.2-vision) for deep multimodal scene understanding."""
-    ollama_host = os.getenv("OLLAMA_HOST", "http://localhost:11434")
-    model_name = model_override or get_vision_model(ollama_host)
+    host = (ollama_host or os.getenv("OLLAMA_HOST", "http://localhost:11434")).rstrip("/")
+    model_name = model_override or get_vision_model(host)
     timeout_sec = float(os.getenv("OLLAMA_VISION_TIMEOUT", "120.0"))
 
     try:
         b64 = base64.b64encode(path.read_bytes()).decode("utf-8")
         resp = httpx.post(
-            f"{ollama_host}/api/generate",
+            f"{host}/api/generate",
             json={
                 "model": model_name,
                 "prompt": prompt,

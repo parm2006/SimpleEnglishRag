@@ -20,17 +20,15 @@ def _ensure_ready_stderr() -> None:
 def search_wikipedia(
     query: str,
     limit: int = 3,
-    hybrid: bool = False,
-    rerank: bool = False,
+    hybrid: bool = True,
     scope: str = "all",
 ) -> str:
-    """Performs semantic or hybrid search across local personal docs and/or cloud Simple English Wikipedia.
+    """Performs hybrid or dense semantic search across local personal docs and/or cloud Simple English Wikipedia.
 
     Args:
         query: The search text or question.
         limit: Number of results to return (default: 3).
-        hybrid: Enable hybrid search blending dense vectors with BM25 via RRF (default: False).
-        rerank: Apply 2nd-stage cross-encoder re-ranking for higher precision (default: False).
+        hybrid: Enable hybrid search blending dense vectors with BM25 via RRF (default: True).
         scope: Which stores to query: 'all', 'local', or 'cloud' (default: 'all').
     """
     if not query or not query.strip():
@@ -43,7 +41,6 @@ def search_wikipedia(
             query=query,
             k=max(1, min(limit, 20)),
             hybrid=hybrid,
-            rerank=rerank,
             scope=scope,
         )
     except ValueError as exc:
@@ -82,16 +79,14 @@ def search_wikipedia(
 @mcp.tool()
 def ask_wikipedia(
     question: str,
-    hybrid: bool = False,
-    rerank: bool = False,
+    hybrid: bool = True,
     scope: str = "all",
 ) -> str:
     """Answers a question using retrieved local/Wikipedia excerpts with strict citations.
 
     Args:
         question: The question to answer.
-        hybrid: Enable hybrid search blending dense vectors with BM25 via RRF (default: False).
-        rerank: Apply 2nd-stage cross-encoder re-ranking for higher precision (default: False).
+        hybrid: Enable hybrid search blending dense vectors with BM25 via RRF (default: True).
         scope: Which stores to query: 'all', 'local', or 'cloud' (default: 'all').
     """
     if not question or not question.strip():
@@ -104,7 +99,6 @@ def ask_wikipedia(
             query=question,
             k=4,
             hybrid=hybrid,
-            rerank=rerank,
             scope=scope,
         )
     except ValueError as exc:

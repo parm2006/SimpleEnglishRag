@@ -27,7 +27,7 @@ flowchart TD
     end
     
     subgraph Generation["Citation-Grounded Answering"]
-        Chunks --> Guard{"Confidence Score<br/>>= 0.40?"}
+        Chunks --> Guard{"Max Raw Cosine<br/>>= 0.65?"}
         Guard -- Yes --> Prompt["Prompt Builder<br/>[1], [2] Citations"]
         Guard -- No --> Abort["Insufficient Evidence Guardrail"]
         Prompt --> Ollama["Local Ollama LLM<br/>(llama3.2:3b / qwen2.5:3b)"]
@@ -104,7 +104,7 @@ QDRANT_API_KEY=your_qdrant_cloud_api_key
 # Generator Configuration (Ollama)
 OLLAMA_HOST=http://localhost:11434
 OLLAMA_MODEL=llama3.2:3b
-CONFIDENCE_THRESHOLD=0.40
+CONFIDENCE_THRESHOLD=0.65
 ```
 
 > **Note**: For answer generation, ensure [Ollama](https://ollama.ai) is running locally (`ollama run llama3.2:3b` or `ollama run qwen2.5:3b`). Pure semantic search (`ser search`) requires no LLM.
@@ -192,12 +192,12 @@ When running `ser stats` or checking Qdrant cluster health, the `status` indicat
 
 ### 2. Search Similarity Score Colors (`ser search`)
 When running semantic searches, retrieved chunks display cosine similarity scores color-coded by relevance:
-- 🟢 **Green (`>= 0.70`) — High Semantic Confidence**:
+- 🟢 **Green (`>= 0.75`) — High Semantic Confidence**:
   The passage directly answers or addresses the core query concept. Strongest candidates for LLM generation.
-- 🟡 **Yellow (`0.50` to `0.69`) — Moderate Topical Relevance**:
-  The passage contains related background context, adjacent concepts, or broader subject details.
-- 🔴 **Red (`< 0.50`) — Low Relevance / Fringe Match**:
-  Weak semantic correlation. If the top-1 retrieval score is below `0.40`, `ser`'s anti-hallucination guardrail triggers and blocks the local LLM from answering to prevent hallucination.
+- 🟡 **Yellow (`0.65` to `0.74`) — Moderate Topical Relevance**:
+  The passage contains related background context or adjacent concepts and clears the default guardrail.
+- 🔴 **Red (`< 0.65`) — Low Relevance / Fringe Match**:
+  Weak semantic correlation. `BAAI/bge-small-en-v1.5` places unrelated out-of-domain queries around `0.45–0.63`, so generation is aborted when max raw cosine similarity (`_dense_score` in hybrid mode) falls below `CONFIDENCE_THRESHOLD` (default `0.65`; tune higher for full corpora).
 
 ### 3. Evaluation Benchmark Colors (`ser eval`)
 - 🟢 **Hit @ 1**: Target article was retrieved at rank #1 (Top-1 Accuracy).
@@ -306,8 +306,8 @@ If you don't want to run the full ~245,000-chunk Wikipedia ingestion on your loc
 `ser` exposes an official Model Context Protocol (MCP) server so AI assistants (Google Antigravity, Cursor, Claude Desktop) can search, answer questions, and index Wikipedia articles natively.
 
 ### Available Tools
-- `search_wikipedia(query: str, limit: int = 3, hybrid: bool = False, rerank: bool = False, scope: str = "all")`: Semantic or hybrid search across local personal docs and/or cloud Simple English Wikipedia, returning similarity scores, titles, URLs, and excerpt text.
-- `ask_wikipedia(question: str, hybrid: bool = False, rerank: bool = False, scope: str = "all")`: Full cited RAG generation with footnote badges (`[1]`, `[2]`) and confidence guardrail.
+- `search_wikipedia(query: str, limit: int = 3, hybrid: bool = True, scope: str = "all")`: Hybrid (default) or dense semantic search across local personal docs and/or cloud Simple English Wikipedia, returning similarity scores, titles, URLs, and excerpt text.
+- `ask_wikipedia(question: str, hybrid: bool = True, scope: str = "all")`: Full cited RAG generation with footnote badges (`[1]`, `[2]`) and confidence guardrail.
 - `index_article(title: str, target: str = "local")`: Fetches a live Wikipedia article by title, chunks, embeds, and indexes it into your local collection (cloud writes are disabled by default unless `SER_MCP_ALLOW_CLOUD_WRITE=true`).
 
 ### Configuration

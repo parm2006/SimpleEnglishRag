@@ -74,23 +74,67 @@ def test_hybrid_search_calibrated_scores_and_confidence(tmp_path, monkeypatch):
         "What is Project Phoenix?",
         k=3,
         hybrid=True,
-        rerank=False,
         collection_name="test_col",
     )
     assert len(hits) == 1
-    assert hits[0].score >= 0.40
+    assert hits[0].score >= 0.65
     assert is_confident(hits)
 
 
-def test_is_confident_handles_zero_and_none():
+def test_is_confident_handles_zero_none_and_hybrid_dense_score(monkeypatch):
     from types import SimpleNamespace
+    monkeypatch.delenv("CONFIDENCE_THRESHOLD", raising=False)
     zero_pt = models.ScoredPoint(id="1", version=0, score=0.0, payload={})
-    none_pt = SimpleNamespace(score=None)
-    good_pt = models.ScoredPoint(id="3", version=0, score=0.55, payload={})
+    none_pt = SimpleNamespace(score=None, payload={})
+    anisotropic_ood = models.ScoredPoint(id="2", version=0, score=0.55, payload={})
+    bm25_inflated_ood = models.ScoredPoint(
+        id="3", version=0, score=0.72, payload={"_dense_score": 0.58}
+    )
+    rrf_lower_rank_hit = models.ScoredPoint(
+        id="4", version=0, score=0.76, payload={"_dense_score": 0.74}
+    )
+    good_pt = models.ScoredPoint(id="5", version=0, score=0.70, payload={})
     assert not is_confident([])
     assert not is_confident([zero_pt])
     assert not is_confident([none_pt])
+    assert not is_confident([anisotropic_ood])
+    assert not is_confident([bm25_inflated_ood])
+    assert is_confident([bm25_inflated_ood, rrf_lower_rank_hit])
     assert is_confident([good_pt])
+    monkeypatch.setenv("CONFIDENCE_THRESHOLD", "0.50")
+    assert is_confident([anisotropic_ood])
+
+
+def test_clean_wikitext_preserves_headings_for_breadcrumbs():
+    from ser.chunk import create_chunks, parse_heading
+    from ser.dump import clean_wikitext
+
+    raw = (
+        "Apollo 11 landed humans on the Moon in 1969.\n"
+        "Inline check x == y == z stays intact.\n"
+        "== Mission background ==\n"
+        "In 1961 Kennedy announced the goal.\n"
+        "=== '''Spacecraft''' ===\n"
+        "The spacecraft had three parts.\n"
+        "==History===\n"
+        "Later missions continued the program.\n"
+        "== ==\n"
+        "== References ==\n"
+        "{{reflist}}\n"
+    )
+    cleaned = clean_wikitext(raw)
+    assert "x == y == z" in cleaned
+    chunks = create_chunks(Document("1", "Apollo 11", "https://simple.wikipedia.org/wiki/Apollo_11", cleaned))
+    breadcrumbs = [c.breadcrumb for c in chunks]
+    assert breadcrumbs == [
+        "Apollo 11",
+        "Apollo 11 > Mission background",
+        "Apollo 11 > Mission background > Spacecraft",
+        "Apollo 11 > History",
+    ]
+    assert all("==" not in c.text or "x == y == z" in c.text for c in chunks)
+    assert parse_heading("== ==") is None
+    assert parse_heading("#   ") is None
 
 
 def test_orphan_chunk_cleanup_and_remove(tmp_path, monkeypatch):
@@ -263,11 +307,23 @@ def test_uppercase_h_hybrid_flag_and_subcommand_help(tmp_path, monkeypatch, caps
     assert "Available Commands" in capsys.readouterr().out
 
     from ser.cli import _extract_search_flags
-    clean, hybrid, rerank, scope = _extract_search_flags(["solar", "panels", "-H"], reject_unknown=True)
+    clean, hybrid, scope = _extract_search_flags(["solar", "panels", "-H"], reject_unknown=True)
     assert clean == ["solar", "panels"]
     assert hybrid is True
-    assert rerank is False
     assert scope == "all"
+
+    clean_def, hybrid_def, scope_def = _extract_search_flags(["solar", "panels"], reject_unknown=True)
+    assert clean_def == ["solar", "panels"]
+    assert hybrid_def is True
+    assert scope_def == "all"
+
+    clean_d, hybrid_d, scope_d = _extract_search_flags(["solar", "--dense"], reject_unknown=True)
+    assert clean_d == ["solar"]
+    assert hybrid_d is False
+    assert scope_d == "all"
+
+    with pytest.raises(ValueError, match="Unknown flag: --rerank"):
+        _extract_search_flags(["solar", "--rerank"], reject_unknown=True)
 
 
 def test_placeholder_private_key_falls_back_to_public_key(monkeypatch):
@@ -319,4 +375,36 @@ def test_list_respects_cloud_mode_and_mcp_invalid_scope(monkeypatch):
 
     msg = mcp_server.search_wikipedia("gravity", scope="bogus")
     assert "Invalid scope" in msg
+
+
+def test_extract_image_file_ollama_passes_host_without_type_error(tmp_path, monkeypatch):
+    from ser.ingest.handlers.vision import extract_image_file
+
+    img = tmp_path / "diagram.png"
+    img.write_bytes(b"\x89PNG\r\n\x1a\nfake")
+    monkeypatch.setenv("OLLAMA_HOST", "http://127.0.0.1:11435")
+    monkeypatch.setenv("VISION_BACKEND", "auto")
+
+    seen = {}
+
+    class _FakeResp:
+        status_code = 200
+
+        def json(self):
+            return {"response": "Flowchart showing solar power input."}
+
+    def fake_post(url, json=None, timeout=None):
+        seen["url"] = url
+        seen["model"] = json.get("model")
+        return _FakeResp()
+
+    with (
+        patch("ser.ingest.handlers.vision.check_ollama_vision", return_value=(True, "moondream:latest")),
+        patch("ser.ingest.handlers.vision.httpx.post", side_effect=fake_post),
+    ):
+        doc = extract_image_file(img)
+
+    assert seen["url"] == "http://127.0.0.1:11435/api/generate"
+    assert seen["model"] == "moondream:latest"
+    assert "Flowchart showing solar power input." in doc.text
 

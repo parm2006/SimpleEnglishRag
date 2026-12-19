@@ -5,7 +5,6 @@ from pathlib import Path
 from typing import Any, Optional
 
 from rich.console import Console
-from rich.panel import Panel
 from rich.table import Table
 
 from ser.db import COLLECTION_NAME, get_client
@@ -270,186 +269,12 @@ BENCHMARK_DATASET: list[BenchmarkCase] = [
     ),
 ]
 
-# ==============================================================================
-# COMMENTED OUT: PREVIOUS 100% TRIVIAL QUERIES
-# These queries scored 100% Hit@1 in baseline benchmarks because they contained
-# direct literal title keywords (e.g. "Photosynthesis", "Canberra", "Mars", etc.)
-# ==============================================================================
-# BASELINE_100_PERCENT_QUERIES = [
-#     # Science & Physics (100% Hit @ 1)
-#     BenchmarkCase(
-#         query="What is photosynthesis and how does it produce oxygen?",
-#         expected_title="Photosynthesis",
-#         acceptable_titles=["Photosynthesis", "Chloroplast", "Plant"],
-#         category="Science & Physics",
-#     ),
-#     BenchmarkCase(
-#         query="Albert Einstein theory of general relativity",
-#         expected_title="General relativity",
-#         acceptable_titles=["General relativity", "Albert Einstein", "Theory of relativity"],
-#         category="Science & Physics",
-#     ),
-#     BenchmarkCase(
-#         query="How does a laser work?",
-#         expected_title="Laser",
-#         acceptable_titles=["Laser", "Optics", "Light"],
-#         category="Science & Physics",
-#     ),
-#     BenchmarkCase(
-#         query="Structure of an atom and subatomic particles",
-#         expected_title="Atom",
-#         acceptable_titles=["Atom", "Subatomic particle", "Electron", "Proton"],
-#         category="Science & Physics",
-#     ),
-#     BenchmarkCase(
-#         query="Newton's laws of motion",
-#         expected_title="Newton's laws of motion",
-#         acceptable_titles=["Newton's laws of motion", "Isaac Newton", "Classical mechanics"],
-#         category="Science & Physics",
-#     ),
-#
-#     # Astronomy & Space (100% Hit @ 1)
-#     BenchmarkCase(
-#         query="James Webb Space Telescope mission and discoveries",
-#         expected_title="James Webb Space Telescope",
-#         acceptable_titles=["James Webb Space Telescope", "Hubble Space Telescope", "Space observatory"],
-#         category="Astronomy & Space",
-#     ),
-#     BenchmarkCase(
-#         query="What is a black hole and event horizon?",
-#         expected_title="Black hole",
-#         acceptable_titles=["Black hole", "Event horizon", "Singularity"],
-#         category="Astronomy & Space",
-#     ),
-#     BenchmarkCase(
-#         query="The planet Mars surface and atmosphere",
-#         expected_title="Mars",
-#         acceptable_titles=["Mars", "Solar System", "Terrestrial planet"],
-#         category="Astronomy & Space",
-#     ),
-#     BenchmarkCase(
-#         query="How does the Sun produce energy through nuclear fusion?",
-#         expected_title="Sun",
-#         acceptable_titles=["Sun", "Nuclear fusion", "Star"],
-#         category="Astronomy & Space",
-#     ),
-#     BenchmarkCase(
-#         query="Milky Way galaxy structure",
-#         expected_title="Milky Way",
-#         acceptable_titles=["Milky Way", "Galaxy", "Spiral galaxy"],
-#         category="Astronomy & Space",
-#     ),
-#
-#     # History & Civilizations (100% Hit @ 1)
-#     BenchmarkCase(
-#         query="Fall of the Western Roman Empire",
-#         expected_title="Fall of the Western Roman Empire",
-#         acceptable_titles=["Fall of the Western Roman Empire", "Roman Empire", "Ancient Rome"],
-#         category="History & Civilizations",
-#     ),
-#     BenchmarkCase(
-#         query="Who was Joan of Arc in the Hundred Years' War?",
-#         expected_title="Joan of Arc",
-#         acceptable_titles=["Joan of Arc", "Hundred Years' War", "France"],
-#         category="History & Civilizations",
-#     ),
-#     BenchmarkCase(
-#         query="The Industrial Revolution changes in manufacturing",
-#         expected_title="Industrial Revolution",
-#         acceptable_titles=["Industrial Revolution", "Steam engine", "Manufacturing"],
-#         category="History & Civilizations",
-#     ),
-#     BenchmarkCase(
-#         query="Ancient Egyptian pyramids and Pharaohs",
-#         expected_title="Ancient Egypt",
-#         acceptable_titles=["Ancient Egypt", "Egyptian pyramids", "Pharaoh", "Pyramid"],
-#         category="History & Civilizations",
-#     ),
-#     BenchmarkCase(
-#         query="The Renaissance period in Europe",
-#         expected_title="Renaissance",
-#         acceptable_titles=["Renaissance", "Middle Ages", "History of Europe"],
-#         category="History & Civilizations",
-#     ),
-#
-#     # Geography & Earth (100% Hit @ 1)
-#     BenchmarkCase(
-#         query="What is the capital city of Australia?",
-#         expected_title="Canberra",
-#         acceptable_titles=["Canberra", "Australia", "Capital of Australia"],
-#         category="Geography & Earth",
-#     ),
-#     BenchmarkCase(
-#         query="Amazon River length and basin",
-#         expected_title="Amazon River",
-#         acceptable_titles=["Amazon River", "Amazon rainforest", "South America"],
-#         category="Geography & Earth",
-#     ),
-#     BenchmarkCase(
-#         query="Mount Everest elevation and Himalayas",
-#         expected_title="Mount Everest",
-#         acceptable_titles=["Mount Everest", "Himalayas", "Mountain"],
-#         category="Geography & Earth",
-#     ),
-#     BenchmarkCase(
-#         query="Sahara Desert climate and geography",
-#         expected_title="Sahara Desert",
-#         acceptable_titles=["Sahara", "Sahara Desert", "Desert", "North Africa"],
-#         category="Geography & Earth",
-#     ),
-#     BenchmarkCase(
-#         query="Plate tectonics and continental drift",
-#         expected_title="Plate tectonics",
-#         acceptable_titles=["Plate tectonics", "Continental drift", "Earthquake"],
-#         category="Geography & Earth",
-#     ),
-#
-#     # Computing & Biology (The remaining 100% Hit @ 1 queries)
-#     BenchmarkCase(
-#         query="Alan Turing and the Turing machine",
-#         expected_title="Turing machine",
-#         acceptable_titles=["Turing machine", "Alan Turing", "Computer science"],
-#         category="Computing & Technology",
-#     ),
-#     BenchmarkCase(
-#         query="How does the Internet and World Wide Web work?",
-#         expected_title="Internet",
-#         acceptable_titles=["Internet", "World Wide Web", "Computer network"],
-#         category="Computing & Technology",
-#     ),
-#     BenchmarkCase(
-#         query="Binary number system and bits",
-#         expected_title="Binary number",
-#         acceptable_titles=["Binary number", "Binary numeral system", "Bit", "Byte"],
-#         category="Computing & Technology",
-#     ),
-#     BenchmarkCase(
-#         query="Human circulatory system and the heart",
-#         expected_title="Circulatory system",
-#         acceptable_titles=["Circulatory system", "Heart", "Blood"],
-#         category="Biology & Medicine",
-#     ),
-#     BenchmarkCase(
-#         query="Antibiotics and bacterial infections",
-#         expected_title="Antibiotic",
-#         acceptable_titles=["Antibiotic", "Bacteria", "Penicillin"],
-#         category="Biology & Medicine",
-#     ),
-#     BenchmarkCase(
-#         query="How does the human brain and neurons process signals?",
-#         expected_title="Brain",
-#         acceptable_titles=["Brain", "Neuron", "Nervous system", "Human brain"],
-#         category="Biology & Medicine",
-#     ),
-# ]
-
 
 def evaluate_query(
     qdrant_client: Any,
     case: BenchmarkCase,
     k: int = 5,
-    hybrid: bool = False,
-    rerank: bool = False,
+    hybrid: bool = True,
     collection_name: Optional[str] = None,
 ) -> QueryEvalResult:
     """Executes a single benchmark query and measures accuracy & latency."""
@@ -459,7 +284,6 @@ def evaluate_query(
         query=case.query,
         k=k,
         hybrid=hybrid,
-        rerank=rerank,
         collection_name=collection_name,
     )
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
@@ -506,8 +330,7 @@ def run_benchmark(
     qdrant_client: Any = None,
     k: int = 5,
     cases: Optional[list[BenchmarkCase]] = None,
-    hybrid: bool = False,
-    rerank: bool = False,
+    hybrid: bool = True,
     collection_name: Optional[str] = None,
 ) -> tuple[BenchmarkScorecard, list[QueryEvalResult]]:
     """Runs the full evaluation benchmark across all test queries."""
@@ -522,7 +345,6 @@ def run_benchmark(
             case,
             k=k,
             hybrid=hybrid,
-            rerank=rerank,
             collection_name=collection_name,
         )
         results.append(res)
@@ -603,7 +425,7 @@ def render_console_report(
         else:
             hit_badge = "[bold red]Miss[/bold red]"
 
-        score_style = "green" if r.top_score >= 0.70 else "yellow" if r.top_score >= 0.50 else "red"
+        score_style = "green" if r.top_score >= 0.75 else "yellow" if r.top_score >= 0.65 else "red"
 
         table.add_row(
             str(i),
@@ -624,7 +446,11 @@ def render_console_report(
     scorecard_table.add_column("Result", style="bold white", justify="right")
     scorecard_table.add_column("Benchmark Target", style="dim", justify="left")
 
-    scorecard_table.add_row("Total Benchmark Queries", str(scorecard.total_queries), "30 queries across 6 domains")
+    scorecard_table.add_row(
+        "Total Benchmark Queries",
+        str(scorecard.total_queries),
+        f"{scorecard.total_queries} queries across {len(scorecard.per_category)} domains",
+    )
     scorecard_table.add_row(
         "Hit Rate @ 1 (Top-1 Accuracy)",
         f"[bold {'green' if scorecard.hit_rate_1 >= 0.80 else 'yellow'}]{scorecard.hit_rate_1 * 100:.1f}%[/]",

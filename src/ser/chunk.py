@@ -46,6 +46,8 @@ def parse_heading(line: str) -> tuple[int, str] | None:
     if md_match:
         level = len(md_match.group(1))
         heading_text = md_match.group(2).strip()
+        if not heading_text:
+            return None
         return level, heading_text
 
     # Check MediaWiki: == Section == (1-6)
@@ -53,6 +55,8 @@ def parse_heading(line: str) -> tuple[int, str] | None:
     if wiki_match:
         level = len(wiki_match.group(1))
         heading_text = wiki_match.group(2).strip()
+        if not heading_text:
+            return None
         return level, heading_text
 
     return None

@@ -21,11 +21,11 @@ from rich.prompt import Confirm
 from rich.table import Table
 
 from ser.db import (
-    COLLECTION_NAME,
     PROJECT_ROOT,
-    QDRANT_LOCAL_PATH,
-    QDRANT_STORAGE,
+    get_collection_name,
+    get_local_path,
     get_storage_client,
+    get_storage_mode,
     init_collection,
 )
 
@@ -37,7 +37,7 @@ CLOUD_FREE_TIER_MAX_POINTS = 1_000_000
 
 def parse_transfer_direction(direction_raw: Optional[str] = None) -> Tuple[str, str]:
     """Resolves transfer direction into (source_mode, target_mode)."""
-    current_storage = os.getenv("QDRANT_STORAGE", QDRANT_STORAGE).lower()
+    current_storage = get_storage_mode()
     
     if not direction_raw:
         # Default to opposite of current storage
@@ -75,7 +75,7 @@ def check_target_capacity(
 
     if target_mode == "local":
         # Check SSD/HDD free space
-        local_dir = Path(QDRANT_LOCAL_PATH).resolve()
+        local_dir = Path(get_local_path()).resolve()
         target_path = local_dir if local_dir.exists() else local_dir.parent
         if not target_path.exists():
             target_path = PROJECT_ROOT
@@ -143,7 +143,7 @@ def render_preflight_table(
     if target_mode == "local":
         free_gb = capacity_info.get("free_gb", 0)
         total_gb = capacity_info.get("total_gb", 0)
-        table.add_row("Target Disk Free", f"[bold green]{free_gb:.2f} GB[/bold green] free of {total_gb:.2f} GB ({QDRANT_LOCAL_PATH})")
+        table.add_row("Target Disk Free", f"[bold green]{free_gb:.2f} GB[/bold green] free of {total_gb:.2f} GB ({get_local_path()})")
     else:
         v = capacity_info.get("cluster_version", "Cloud")
         table.add_row("Target Cloud Status", f"[bold green]Connected[/bold green] (Cluster v{v})")
@@ -178,7 +178,7 @@ def update_env_storage(new_storage: str, env_path: Optional[Path] = None) -> boo
 
 def transfer_database(
     direction: Optional[str] = None,
-    collection_name: str = COLLECTION_NAME,
+    collection_name: Optional[str] = None,
     batch_size: int = 500,
     auto_confirm: bool = False,
     keep_source: bool = False,
@@ -189,6 +189,7 @@ def transfer_database(
     verifies point count integrity, prompts for safe source deletion,
     and updates .env storage setting.
     """
+    col = collection_name or get_collection_name()
     try:
         source_mode, target_mode = parse_transfer_direction(direction)
     except ValueError as e:
@@ -211,14 +212,14 @@ def transfer_database(
         return False
 
     # 2. Verify source collection exists and count points
-    if not source_client.collection_exists(collection_name):
-        console.print(f"[red]Source collection '{collection_name}' does not exist on {source_mode}. Nothing to transfer.[/red]")
+    if not source_client.collection_exists(col):
+        console.print(f"[red]Source collection '{col}' does not exist on {source_mode}. Nothing to transfer.[/red]")
         return False
 
-    source_info = source_client.get_collection(collection_name)
+    source_info = source_client.get_collection(col)
     source_points = source_info.points_count or 0
     if source_points == 0:
-        console.print(f"[yellow]Source collection '{collection_name}' has 0 points. Nothing to transfer.[/yellow]")
+        console.print(f"[yellow]Source collection '{col}' has 0 points. Nothing to transfer.[/yellow]")
         return False
 
     # 3. Pre-flight capacity & space checks
@@ -226,7 +227,7 @@ def transfer_database(
         source_mode, target_mode, source_points, target_client
     )
     render_preflight_table(
-        source_mode, target_mode, collection_name, source_points, capacity_info, status_msg
+        source_mode, target_mode, col, source_points, capacity_info, status_msg
     )
 
     if not is_safe:
@@ -244,8 +245,8 @@ def transfer_database(
             return False
 
     # 5. Ensure target collection exists with identical schema
-    with console.status(f"[cyan]Setting up target collection '{collection_name}' on {target_mode}...", spinner="dots"):
-        init_collection(target_client, collection_name=collection_name)
+    with console.status(f"[cyan]Setting up target collection '{col}' on {target_mode}...", spinner="dots"):
+        init_collection(target_client, collection_name=col)
 
     # 6. Stream scroll from source and upsert to target
     start_time = time.time()
@@ -271,7 +272,7 @@ def transfer_database(
     with progress:
         while True:
             records, next_offset = source_client.scroll(
-                collection_name=collection_name,
+                collection_name=col,
                 limit=batch_size,
                 with_payload=True,
                 with_vectors=True,
@@ -291,7 +292,7 @@ def transfer_database(
             for attempt in range(1, max_retries + 1):
                 try:
                     target_client.upsert(
-                        collection_name=collection_name,
+                        collection_name=col,
                         points=points,
                         wait=True,
                     )
@@ -318,7 +319,7 @@ def transfer_database(
 
     # 7. Verification: Confirm target has received the points
     with console.status("[cyan]Verifying target integrity...", spinner="dots"):
-        target_info = target_client.get_collection(collection_name)
+        target_info = target_client.get_collection(col)
         target_points = target_info.points_count or 0
 
     if target_points < source_points:
@@ -329,7 +330,7 @@ def transfer_database(
         return False
 
     console.print(
-        f"[bold green]✓ Integrity Verified: Target collection '{collection_name}' has {target_points:,} points (>= {source_points:,} source).[/bold green]"
+        f"[bold green]✓ Integrity Verified: Target collection '{col}' has {target_points:,} points (>= {source_points:,} source).[/bold green]"
     )
 
     # 8. Safe source deletion
@@ -339,13 +340,13 @@ def transfer_database(
         delete_confirmed = auto_confirm
         if not auto_confirm:
             delete_confirmed = Confirm.ask(
-                f"\n[bold yellow]Delete source collection '{collection_name}' from {source_mode.upper()} now?[/bold yellow]",
+                f"\n[bold yellow]Delete source collection '{col}' from {source_mode.upper()} now?[/bold yellow]",
                 default=True,
             )
 
         if delete_confirmed:
             with console.status(f"[cyan]Deleting source collection from {source_mode}...", spinner="dots"):
-                source_client.delete_collection(collection_name)
+                source_client.delete_collection(col)
             console.print(f"[bold green]✓ Source collection deleted from {source_mode.upper()}.[/bold green]")
         else:
             console.print(f"[dim]Source collection preserved on {source_mode.upper()}.[/dim]")
